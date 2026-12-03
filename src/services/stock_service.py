@@ -1193,7 +1193,15 @@ class StockService:
                 for _period, record in parsed
             ]
             operating_profit = [
-                value(record, "re_operating_profit", "re_op_profit", "re_operating_income")
+                value(
+                    record,
+                    "re_operating_profit",
+                    "re_op_profit",
+                    "re_operating_income",
+                    "re_profit_loss_from_operating_activities",
+                    "re_pro_loss_frm_operating_activities",
+                    "re_ebitda",
+                )
                 for _period, record in parsed
             ]
             interest_income = [
@@ -1242,10 +1250,20 @@ class StockService:
                     ],
                 },
             ]
-            if any(item is not None for item in operating_profit):
+            if not include_financial_rows:
                 rows.append({
                     "key": "operating_profit", "label": "EBITDA",
                     "unit": "₹ crore", "values": operating_profit,
+                })
+                rows.append({
+                    "key": "operating_margin", "label": "Operating margin",
+                    "unit": "%",
+                    "values": [
+                        round((operating / revenue_value) * 100, 2)
+                        if operating is not None and revenue_value not in (None, 0)
+                        else None
+                        for operating, revenue_value in zip(operating_profit, revenue)
+                    ],
                 })
             if include_financial_rows:
                 rows.extend([
