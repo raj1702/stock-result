@@ -1003,7 +1003,10 @@ class StockService:
         filing per date so each column represents a single quarter.
         """
         try:
-            response = self._corporate_integrated_filing(symbol, size=30)
+            # The beta NSE endpoint may return only the current filing pair
+            # for small pages. Request the full available page so the latest
+            # five reported quarters can be selected locally.
+            response = self._corporate_integrated_filing(symbol, size=500)
             filings = response.get("data", [])
             if not isinstance(filings, list):
                 raise ValueError("NSE returned no financial filings")
@@ -1926,7 +1929,7 @@ class StockService:
     def _financial_filing_metrics(
         self, symbol: str, include_extended_metrics: bool = False
     ) -> tuple:
-        response = self._corporate_integrated_filing(symbol, size=20)
+        response = self._corporate_integrated_filing(symbol, size=500)
         filings = response.get("data", [])
         if not isinstance(filings, list):
             raise ValueError("NSE returned no financial filings")
