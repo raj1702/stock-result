@@ -1196,6 +1196,32 @@ class StockService:
                 value(record, "re_operating_profit", "re_op_profit", "re_operating_income")
                 for _period, record in parsed
             ]
+            interest_income = [
+                value(record, "re_int_earned", "re_int_new", "re_interest_income")
+                for _period, record in parsed
+            ]
+            interest_expense = [
+                value(record, "re_int_expd", "re_interest_expense")
+                for _period, record in parsed
+            ]
+            net_interest_income = [
+                (
+                    income - expense
+                    if income is not None and expense is not None
+                    else income
+                )
+                for income, expense in zip(interest_income, interest_expense)
+            ]
+            loan_book = [
+                value(
+                    record,
+                    "re_loans",
+                    "re_loan_advances",
+                    "re_advances",
+                    "re_bal_rbi_oth_bnk_funds",
+                )
+                for _period, record in parsed
+            ]
 
             # NSE's comparison feed reports monetary values in ₹ lakh; the UI
             # consistently displays ₹ crore.
@@ -1221,6 +1247,17 @@ class StockService:
                     "key": "operating_profit", "label": "EBITDA",
                     "unit": "₹ crore", "values": operating_profit,
                 })
+            if include_financial_rows:
+                rows.extend([
+                    {
+                        "key": "net_interest_income", "label": "NII",
+                        "unit": "₹ crore", "values": crore(net_interest_income),
+                    },
+                    {
+                        "key": "loan_book", "label": "Loan book",
+                        "unit": "₹ crore", "values": crore(loan_book),
+                    },
+                ])
             return {"quarters": periods, "rows": rows, "comparisons": {}}
         except (requests.RequestException, ValueError, TypeError) as exc:
             logger.warning("NSE quarterly comparison unavailable for %s: %s", symbol, exc)
