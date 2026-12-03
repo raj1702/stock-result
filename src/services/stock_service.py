@@ -2051,7 +2051,7 @@ class StockService:
             return self.nse_live.corporate_integrated_filing(
                 index="equities", symbol=symbol, size=size
             )
-        return self._nse_json(
+        payload = self._nse_json(
             "/api/integrated-filing-results",
             {
                 "type": "Integrated Filing- Financials",
@@ -2064,6 +2064,37 @@ class StockService:
                 "period_ended": "all",
             },
         )
+        filings = payload.get("data", [])
+        if not isinstance(filings, list) or len(filings) >= 5:
+            return payload
+
+        # The beta integrated feed can expose only the latest filing pair.
+        # The legacy feed still exposes historical XBRL links needed for bank
+        # NII and loan-book metrics.
+        try:
+            legacy = self._nse_json(
+                "/api/corporates-financial-results",
+                {"index": "equities", "symbol": symbol, "period": "Quarterly"},
+            )
+            legacy_filings = legacy.get("data", [])
+            if isinstance(legacy_filings, list):
+                merged = list(filings)
+                seen = {
+                    str(item.get("xbrl") or "")
+                    for item in merged
+                    if isinstance(item, Mapping)
+                }
+                for item in legacy_filings:
+                    if not isinstance(item, Mapping):
+                        continue
+                    xbrl = str(item.get("xbrl") or "")
+                    if xbrl and xbrl not in seen:
+                        merged.append(dict(item))
+                        seen.add(xbrl)
+                return {**payload, "data": merged}
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning("NSE legacy financial-results feed unavailable for %s: %s", symbol, exc)
+        return payload
 
     def _nse_json(self, path: str, params: Mapping[str, Any]) -> Mapping[str, Any]:
         """Read NSE JSON, retrying once after a bounded cookie warm-up.
@@ -2569,10 +2600,16 @@ class StockService:
 
     @staticmethod
     def _filing_date(filing: Mapping[str, Any]) -> Optional[datetime]:
-        try:
-            return datetime.strptime(str(filing.get("qe_Date")), "%d-%b-%Y")
-        except (TypeError, ValueError):
-            return None
+        for key in ("qe_Date", "toDate", "to_date", "periodEnd", "period_end"):
+            raw_value = filing.get(key)
+            if not raw_value:
+                continue
+            for date_format in ("%d-%b-%Y", "%d-%m-%Y", "%Y-%m-%d", "%d-%b-%y"):
+                try:
+                    return datetime.strptime(str(raw_value), date_format)
+                except (TypeError, ValueError):
+                    continue
+        return None
 
     @staticmethod
     def _is_previous_year_period(
