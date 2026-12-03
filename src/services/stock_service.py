@@ -1895,6 +1895,9 @@ class StockService:
                 "size": size,
                 "index": "equities",
                 "symbol": symbol,
+                # NSE otherwise defaults to the latest reporting period and
+                # returns only the current quarter's filings.
+                "period_ended": "all",
             },
         )
 
