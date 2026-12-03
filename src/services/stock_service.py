@@ -55,6 +55,7 @@ class StockService:
     # The public NSE host currently blocks the EC2 egress IP, while the beta
     # host exposes the same public quote and corporate-filings APIs.
     NSE_BASE_URL = "https://betanseapi.nseindia.com"
+    NSE_XBRL_ARCHIVE_HOST = "nsearchives.nseindia.com"
     NSE_REQUEST_TIMEOUT = 5
     # BSE-only securities that a user may reasonably search by their commonly
     # known ticker. Upstox Fundamentals is ISIN-based and supports this path.
@@ -2128,6 +2129,16 @@ class StockService:
         xbrl_url = filing.get("xbrl")
         if not xbrl_url:
             raise ValueError("Financial filing has no XBRL document")
+        # The beta filings API currently returns XML links on a beta archive
+        # hostname that responds with 403.  The same public XBRL documents
+        # are served from NSE's standard archive host.
+        parsed_url = urlparse(str(xbrl_url))
+        if parsed_url.netloc == "betansearchives.nseindia.in":
+            xbrl_url = parsed_url._replace(
+                netloc=self.NSE_XBRL_ARCHIVE_HOST
+            ).geturl()
+        else:
+            xbrl_url = str(xbrl_url)
         with self._xbrl_cache_lock:
             cached = self._xbrl_cache.get(xbrl_url)
             if cached and datetime.utcnow() - cached[0] < self.XBRL_CACHE_TTL:
