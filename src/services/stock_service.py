@@ -2132,21 +2132,40 @@ class StockService:
         # The beta filings API currently returns XML links on a beta archive
         # hostname that responds with 403.  The same public XBRL documents
         # are served from NSE's standard archive host.
-        parsed_url = urlparse(str(xbrl_url))
+        original_xbrl_url = str(xbrl_url)
+        parsed_url = urlparse(original_xbrl_url)
+        archive_urls = [original_xbrl_url]
         if parsed_url.netloc == "betansearchives.nseindia.in":
-            xbrl_url = parsed_url._replace(
-                netloc=self.NSE_XBRL_ARCHIVE_HOST
-            ).geturl()
-        else:
-            xbrl_url = str(xbrl_url)
+            archive_urls.insert(
+                0,
+                parsed_url._replace(netloc=self.NSE_XBRL_ARCHIVE_HOST).geturl(),
+            )
+        # Keep the cache keyed by the canonical standard archive URL.
+        xbrl_url = archive_urls[0]
         with self._xbrl_cache_lock:
             cached = self._xbrl_cache.get(xbrl_url)
             if cached and datetime.utcnow() - cached[0] < self.XBRL_CACHE_TTL:
                 return dict(cached[1])
-        response = requests.get(
-            xbrl_url, headers=self.XBRL_HEADERS, timeout=self.XBRL_REQUEST_TIMEOUT
-        )
-        response.raise_for_status()
+
+        response = None
+        last_error = None
+        for archive_url in dict.fromkeys(archive_urls):
+            try:
+                candidate_response = requests.get(
+                    archive_url,
+                    headers=self.XBRL_HEADERS,
+                    timeout=self.XBRL_REQUEST_TIMEOUT,
+                )
+                candidate_response.raise_for_status()
+                response = candidate_response
+                break
+            except requests.RequestException as exc:
+                last_error = exc
+                logger.debug("NSE XBRL archive URL failed: %s", archive_url)
+        if response is None:
+            raise last_error or requests.RequestException(
+                f"Unable to download NSE XBRL filing: {original_xbrl_url}"
+            )
         root = ElementTree.fromstring(response.content)
 
         # An NSE XBRL file contains several facts with the same tag: current
