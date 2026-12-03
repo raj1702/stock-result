@@ -52,7 +52,9 @@ class StockService:
     # without specifying a timeout.  When NSE does not respond, that blocks a
     # Gunicorn worker until Gunicorn forcefully terminates it.  Keep every
     # request made by this service bounded instead.
-    NSE_BASE_URL = "https://www.nseindia.com"
+    # The public NSE host currently blocks the EC2 egress IP, while the beta
+    # host exposes the same public quote and corporate-filings APIs.
+    NSE_BASE_URL = "https://betanseapi.nseindia.com"
     NSE_REQUEST_TIMEOUT = 5
     # BSE-only securities that a user may reasonably search by their commonly
     # known ticker. Upstox Fundamentals is ISIN-based and supports this path.
@@ -75,7 +77,7 @@ class StockService:
             {
                 **self.XBRL_HEADERS,
                 "Accept": "application/json, text/plain, */*",
-                "Referer": "https://www.nseindia.com/get-quotes/equity?symbol=LT",
+                "Referer": "https://betanseapi.nseindia.com/",
                 "X-Requested-With": "XMLHttpRequest",
             }
         )
@@ -128,18 +130,22 @@ class StockService:
             "to_date": end_date.strftime("%d-%m-%Y"),
         }
         url = f"{self.NSE_BASE_URL}/api/corporate-board-meetings"
-        response = self._nse_session.get(url, params=params, timeout=self.NSE_REQUEST_TIMEOUT)
-        if response.status_code in {401, 403}:
-            warmup = self._nse_session.get(
-                f"{self.NSE_BASE_URL}/companies-listing/corporate-filings-application?id=eqResultCalendar",
-                timeout=self.NSE_REQUEST_TIMEOUT,
-            )
-            warmup.raise_for_status()
+        try:
             response = self._nse_session.get(url, params=params, timeout=self.NSE_REQUEST_TIMEOUT)
-        response.raise_for_status()
-        meetings = response.json()
-        if not isinstance(meetings, list):
-            raise ValueError("NSE returned an unexpected results-calendar response")
+            if response.status_code in {401, 403}:
+                warmup = self._nse_session.get(
+                    f"{self.NSE_BASE_URL}/",
+                    timeout=self.NSE_REQUEST_TIMEOUT,
+                )
+                warmup.raise_for_status()
+                response = self._nse_session.get(url, params=params, timeout=self.NSE_REQUEST_TIMEOUT)
+            response.raise_for_status()
+            meetings = response.json()
+            if not isinstance(meetings, list):
+                raise ValueError("NSE returned an unexpected results-calendar response")
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning("NSE results calendar unavailable: %s", exc)
+            meetings = []
 
         grouped = {
             today + timedelta(days=offset): []
@@ -355,18 +361,22 @@ class StockService:
             "from_date": start_date.strftime("%d-%m-%Y"),
             "to_date": end_date.strftime("%d-%m-%Y"),
         }
-        response = self._nse_session.get(url, params=params, timeout=self.NSE_REQUEST_TIMEOUT)
-        if response.status_code in {401, 403}:
-            warmup = self._nse_session.get(
-                f"{self.NSE_BASE_URL}/companies-listing/corporate-filings-application?id=eqResultCalendar",
-                timeout=self.NSE_REQUEST_TIMEOUT,
-            )
-            warmup.raise_for_status()
+        try:
             response = self._nse_session.get(url, params=params, timeout=self.NSE_REQUEST_TIMEOUT)
-        response.raise_for_status()
-        meetings = response.json()
-        if not isinstance(meetings, list):
-            raise ValueError("NSE returned an unexpected stock-events response")
+            if response.status_code in {401, 403}:
+                warmup = self._nse_session.get(
+                    f"{self.NSE_BASE_URL}/",
+                    timeout=self.NSE_REQUEST_TIMEOUT,
+                )
+                warmup.raise_for_status()
+                response = self._nse_session.get(url, params=params, timeout=self.NSE_REQUEST_TIMEOUT)
+            response.raise_for_status()
+            meetings = response.json()
+            if not isinstance(meetings, list):
+                raise ValueError("NSE returned an unexpected stock-events response")
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning("NSE stock-events unavailable for %s: %s", symbol, exc)
+            meetings = []
 
         items = []
         seen = set()
@@ -1898,7 +1908,7 @@ class StockService:
         response = self._nse_session.get(url, params=params, timeout=self.NSE_REQUEST_TIMEOUT)
         if response.status_code in {401, 403}:
             warmup = self._nse_session.get(
-                f"{self.NSE_BASE_URL}/get-quotes/equity?symbol=LT",
+                f"{self.NSE_BASE_URL}/",
                 timeout=self.NSE_REQUEST_TIMEOUT,
             )
             warmup.raise_for_status()
