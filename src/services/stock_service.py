@@ -1171,11 +1171,25 @@ class StockService:
                 for period, _record in parsed
             ]
             revenue = [
-                value(record, "re_total_inc", "re_total_income", "re_revenue")
+                value(
+                    record,
+                    "re_total_inc",
+                    "re_tot_inc",
+                    "re_total_income",
+                    "re_net_sale",
+                    "re_revenue",
+                )
                 for _period, record in parsed
             ]
             profit = [
-                value(record, "re_net_profit", "re_profit", "re_pat")
+                value(
+                    record,
+                    "re_net_profit",
+                    "re_con_pro_loss",
+                    "re_proloss_ord_act",
+                    "re_profit",
+                    "re_pat",
+                )
                 for _period, record in parsed
             ]
             operating_profit = [
