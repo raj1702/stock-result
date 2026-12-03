@@ -2072,11 +2072,37 @@ class StockService:
         # The legacy feed still exposes historical XBRL links needed for bank
         # NII and loan-book metrics.
         try:
-            legacy = self._nse_json(
-                "/api/corporates-financial-results",
-                {"index": "equities", "symbol": symbol, "period": "Quarterly"},
+            legacy_url = f"{self.NSE_BASE_URL}/api/corporates-financial-results"
+            legacy_params = {
+                "index": "equities",
+                "symbol": symbol,
+                "period": "Quarterly",
+            }
+            legacy_response = self._nse_session.get(
+                legacy_url,
+                params=legacy_params,
+                timeout=self.NSE_REQUEST_TIMEOUT,
             )
-            legacy_filings = legacy.get("data", [])
+            if legacy_response.status_code in {401, 403}:
+                warmup = self._nse_session.get(
+                    f"{self.NSE_BASE_URL}/",
+                    timeout=self.NSE_REQUEST_TIMEOUT,
+                )
+                warmup.raise_for_status()
+                legacy_response = self._nse_session.get(
+                    legacy_url,
+                    params=legacy_params,
+                    timeout=self.NSE_REQUEST_TIMEOUT,
+                )
+            legacy_response.raise_for_status()
+            legacy_payload = legacy_response.json()
+            legacy_filings = (
+                legacy_payload
+                if isinstance(legacy_payload, list)
+                else legacy_payload.get("data", [])
+                if isinstance(legacy_payload, Mapping)
+                else []
+            )
             if isinstance(legacy_filings, list):
                 merged = list(filings)
                 seen = {
