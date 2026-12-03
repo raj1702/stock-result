@@ -1037,6 +1037,10 @@ class StockService:
             # Tables read naturally from the oldest period at left to the
             # newest reported period at right.
             latest_five = list(reversed(displayed_by_recency))
+            if len(latest_five) < 5:
+                comparison_history = self._nse_comparison_quarterly_results(symbol)
+                if comparison_history.get("quarters"):
+                    return comparison_history
             if not latest_five:
                 return {"quarters": [], "rows": []}
 
@@ -1118,6 +1122,94 @@ class StockService:
             }
         except Exception as exc:
             logger.warning("Unable to create quarterly table for %s: %s", symbol, exc)
+            return {"quarters": [], "rows": []}
+
+    def _nse_comparison_quarterly_results(self, symbol: str) -> dict:
+        """Use NSE's compact quarterly-comparison feed when filing history is incomplete."""
+        try:
+            payload = self._nse_json(
+                "/api/results-comparision",
+                {"symbol": symbol},
+            )
+            records = payload.get("resCmpData", [])
+            if not isinstance(records, list):
+                return {"quarters": [], "rows": []}
+
+            def value(record, *keys):
+                for key in keys:
+                    if record.get(key) not in (None, "", "-"):
+                        return self._number(record.get(key))
+                return None
+
+            parsed = []
+            for record in records:
+                if not isinstance(record, Mapping):
+                    continue
+                raw_date = str(
+                    record.get("re_to_dt")
+                    or record.get("toDate")
+                    or record.get("periodEnd")
+                    or ""
+                ).strip()
+                period = None
+                for date_format in ("%d-%b-%Y", "%d-%m-%Y", "%Y-%m-%d", "%d-%b-%y"):
+                    try:
+                        period = datetime.strptime(raw_date, date_format)
+                        break
+                    except ValueError:
+                        continue
+                if period is None:
+                    continue
+                parsed.append((period, record))
+
+            parsed = sorted(parsed, key=lambda item: item[0])[-5:]
+            if not parsed:
+                return {"quarters": [], "rows": []}
+
+            periods = [
+                {"label": self._quarter_label(period), "date": period.date().isoformat()}
+                for period, _record in parsed
+            ]
+            revenue = [
+                value(record, "re_total_inc", "re_total_income", "re_revenue")
+                for _period, record in parsed
+            ]
+            profit = [
+                value(record, "re_net_profit", "re_profit", "re_pat")
+                for _period, record in parsed
+            ]
+            operating_profit = [
+                value(record, "re_operating_profit", "re_op_profit", "re_operating_income")
+                for _period, record in parsed
+            ]
+
+            # NSE's comparison feed reports monetary values in ₹ lakh; the UI
+            # consistently displays ₹ crore.
+            def crore(values):
+                return [round(item / 100, 2) if item is not None else None for item in values]
+
+            revenue = crore(revenue)
+            profit = crore(profit)
+            operating_profit = crore(operating_profit)
+            rows = [
+                {"key": "profit", "label": "PAT", "unit": "₹ crore", "values": profit},
+                {"key": "revenue", "label": "Revenue", "unit": "₹ crore", "values": revenue},
+                {
+                    "key": "profit_margin", "label": "Profit margin", "unit": "%",
+                    "values": [
+                        round((p / r) * 100, 2) if p is not None and r not in (None, 0) else None
+                        for p, r in zip(profit, revenue)
+                    ],
+                },
+            ]
+            if any(item is not None for item in operating_profit):
+                rows.append({
+                    "key": "operating_profit", "label": "EBITDA",
+                    "unit": "₹ crore", "values": operating_profit,
+                })
+            return {"quarters": periods, "rows": rows, "comparisons": {}}
+        except (requests.RequestException, ValueError, TypeError) as exc:
+            logger.warning("NSE quarterly comparison unavailable for %s: %s", symbol, exc)
             return {"quarters": [], "rows": []}
 
     @staticmethod
