@@ -557,6 +557,22 @@ class StockService:
             interest_income_latest, interest_income_previous = {}, {}
             pe_ratio = self._number(fallback.get("pe_ratio")) or pe_ratio
 
+        # ROCE is a latest-value ratio supplied by Upstox.  Fetch it even when
+        # the quarterly financial data came successfully from NSE, because the
+        # NSE filing path does not currently expose a ready-made ROCE ratio.
+        roce = fallback.get("roce")
+        if roce is None:
+            quote_isin = str(
+                self._quote_metadata(quote).get("isin")
+                or self._quote_metadata(quote).get("isinCode")
+                or ""
+            ).strip()
+            if quote_isin:
+                try:
+                    roce = self._upstox_latest_roce(quote_isin)
+                except (requests.RequestException, KeyError, TypeError, ValueError) as exc:
+                    logger.warning("Unable to fetch latest ROCE for %s: %s", nse_symbol, exc)
+
         current_revenue = self._number(latest.get("revenue"))
         current_profit = self._number(latest.get("profit"))
         previous_revenue = self._number(previous.get("revenue"))
@@ -588,6 +604,7 @@ class StockService:
             "last_close_date": last_close_date,
             "market_cap_crore": round(market_cap_crore, 2),
             "market_cap_source": market_cap_source,
+            "roce": round(roce, 2) if roce is not None else None,
             "profit_margin": round(profit_margin, 2),
             "profit_margin_yoy_change": round(profit_margin_yoy_change, 2),
             "yoy_revenue": round(yoy_revenue, 2),
@@ -1385,6 +1402,7 @@ class StockService:
                     "net_debt": borrowings[1] - cash[1]
                 } if borrowings and cash else {},
                 "pe_ratio": pe_ratio,
+                "roce": self._upstox_ratio_value(ratios, "ROCE"),
                 "quarterly_results": self._upstox_quarterly_results(
                     quarterly_income_data, include_financial_rows=include_financial_rows
                 ),
@@ -1395,6 +1413,28 @@ class StockService:
         except (requests.RequestException, KeyError, TypeError, ValueError) as exc:
             logger.warning("Upstox fundamentals failed for %s: %s", symbol, exc)
             return {"error": str(exc)[:180]}
+
+    def _upstox_latest_roce(self, isin: str) -> Optional[float]:
+        """Return Upstox's latest company ROCE percentage for an ISIN."""
+        if not os.getenv("UPSTOX_ACCESS_TOKEN"):
+            return None
+        ratios = self._upstox_get(isin, "key-ratios")
+        return self._upstox_ratio_value(ratios, "ROCE")
+
+    @classmethod
+    def _upstox_ratio_value(
+        cls, ratios: Mapping[str, Any], ratio_name: str
+    ) -> Optional[float]:
+        """Read a percentage ratio from Upstox without turning missing data into zero."""
+        for item in ratios.get("data", []):
+            if str(item.get("name", "")).strip().upper() != ratio_name.upper():
+                continue
+            raw_value = item.get("company_value")
+            if raw_value is None or raw_value == "":
+                return None
+            value = cls._number(str(raw_value).replace("%", "").strip())
+            return value
+        return None
 
     def _upstox_quarterly_results(
         self, income_data: Mapping[str, Any], include_financial_rows: bool = False

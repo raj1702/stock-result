@@ -1,6 +1,8 @@
 import os
 import hashlib
 import hmac
+import re
+from uuid import uuid4
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -22,6 +24,16 @@ DISPOSABLE_EMAIL_DOMAINS = {
     "10minutemail.com", "guerrillamail.com", "mailinator.com", "tempmail.com",
     "temp-mail.org", "yopmail.com",
 }
+WISHLIST_LIMIT = 5
+LEGACY_WISHLIST_ID = "legacy"
+
+
+class WishlistError(ValueError):
+    """A wishlist validation error that can be returned to the caller."""
+
+    def __init__(self, message, status_code=400):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class PlanService:
@@ -51,21 +63,126 @@ class PlanService:
         plan, _created = self.ensure_user_with_status(user)
         return plan
 
-    def list_wishlist(self, user_id):
-        """Return the user's saved stocks without affecting plan usage."""
-        response = self.table.query(
+    def _wishlist_catalog(self, user_id):
+        """Expose existing single-list data in place; leave new users empty."""
+        key = {"PK": f"USER#{user_id}", "SK": "WISHLISTS"}
+        catalog = self.table.get_item(Key=key, ConsistentRead=True).get("Item")
+        if catalog:
+            return catalog
+        legacy = self.table.query(
             KeyConditionExpression=(
-                Key("PK").eq(f"USER#{user_id}")
-                & Key("SK").begins_with("WISHLIST#")
+                Key("PK").eq(key["PK"]) & Key("SK").begins_with("WISHLIST#")
             ),
-        )
-        return sorted(response.get("Items", []), key=lambda item: item["symbol"])
+            Limit=1,
+            ConsistentRead=True,
+        ).get("Items", [])
+        if not legacy:
+            return {**key, "wishlists": [], "version": 0}
+        catalog = {
+            **key,
+            "version": 1,
+            "wishlists": [{
+                "id": LEGACY_WISHLIST_ID,
+                "name": "My Wishlist",
+                "created_at": legacy[0].get("created_at") or self._format_datetime(self._now()),
+            }],
+        }
+        try:
+            self.table.put_item(Item=catalog, ConditionExpression="attribute_not_exists(PK)")
+            return catalog
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
+            return self.table.get_item(Key=key, ConsistentRead=True)["Item"]
 
-    def save_to_wishlist(self, user_id, symbol, company):
+    def list_wishlists(self, user_id):
+        return self._wishlist_catalog(user_id)["wishlists"]
+
+    def create_wishlist(self, user_id, name):
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 40:
+            raise WishlistError("Enter a wishlist name between 1 and 40 characters.")
+        name = name.strip()
+        descriptor = {
+            "id": uuid4().hex,
+            "name": name,
+            "created_at": self._format_datetime(self._now()),
+        }
+        # One conditional catalog write makes both uniqueness and the cap atomic.
+        for _attempt in range(32):
+            catalog = self._wishlist_catalog(user_id)
+            wishlists = catalog["wishlists"]
+            if any(item["name"].casefold() == name.casefold() for item in wishlists):
+                raise WishlistError("A wishlist with this name already exists.", 409)
+            if len(wishlists) >= WISHLIST_LIMIT:
+                raise WishlistError("You can create up to 5 wishlists.", 409)
+            version = catalog["version"]
+            updated = {**catalog, "wishlists": [*wishlists, descriptor], "version": version + 1}
+            condition = {"ConditionExpression": "attribute_not_exists(PK)"}
+            if version:
+                condition = {
+                    "ConditionExpression": "#version = :version",
+                    "ExpressionAttributeNames": {"#version": "version"},
+                    "ExpressionAttributeValues": {":version": version},
+                }
+            try:
+                self.table.put_item(Item=updated, **condition)
+                return descriptor
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                    raise
+        raise RuntimeError("Wishlist creation encountered repeated concurrent updates")
+
+    def _resolve_wishlist(self, user_id, wishlist_id=None, *, writing=False):
+        if wishlist_id is not None and (
+            not isinstance(wishlist_id, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", wishlist_id)
+        ):
+            raise WishlistError("Invalid wishlist selection.")
+        wishlists = self.list_wishlists(user_id)
+        if wishlist_id is None:
+            if len(wishlists) == 1 and (not writing or wishlists[0]["id"] == LEGACY_WISHLIST_ID):
+                return wishlists[0]
+            if not wishlists and not writing:
+                return None
+            raise WishlistError("Select a wishlist first.")
+        for descriptor in wishlists:
+            if descriptor["id"] == wishlist_id:
+                return descriptor
+        raise WishlistError("Wishlist not found.", 404)
+
+    @staticmethod
+    def _wishlist_item_prefix(descriptor):
+        if descriptor["id"] == LEGACY_WISHLIST_ID:
+            return "WISHLIST#"
+        return f"WISHLIST_ITEM#{descriptor['id']}#"
+
+    def list_wishlist(self, user_id, wishlist_id=None):
+        """Return all stocks in the selected owned list without affecting quota."""
+        descriptor = self._resolve_wishlist(user_id, wishlist_id)
+        if descriptor is None:
+            return []
+        query = {
+            "KeyConditionExpression": (
+                Key("PK").eq(f"USER#{user_id}")
+                & Key("SK").begins_with(self._wishlist_item_prefix(descriptor))
+            ),
+            "ConsistentRead": True,
+        }
+        items = []
+        while True:
+            response = self.table.query(**query)
+            items.extend(response.get("Items", []))
+            if not response.get("LastEvaluatedKey"):
+                break
+            query["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+        return sorted(items, key=lambda item: item["symbol"])
+
+    def save_to_wishlist(self, user_id, symbol, company, wishlist_id=None):
+        descriptor = self._resolve_wishlist(user_id, wishlist_id, writing=True)
         now = self._format_datetime(self._now())
         item = {
             "PK": f"USER#{user_id}",
-            "SK": f"WISHLIST#{symbol}",
+            "SK": f"{self._wishlist_item_prefix(descriptor)}{symbol}",
             "symbol": symbol,
             "company": company or symbol,
             "created_at": now,
@@ -73,8 +190,9 @@ class PlanService:
         self.table.put_item(Item=item)
         return {key: item[key] for key in ("symbol", "company", "created_at")}
 
-    def save_many_to_wishlist(self, user_id, stocks):
+    def save_many_to_wishlist(self, user_id, stocks, wishlist_id=None):
         """Save several stocks efficiently without affecting plan usage."""
+        descriptor = self._resolve_wishlist(user_id, wishlist_id, writing=True)
         now = self._format_datetime(self._now())
         saved = []
         with self.table.batch_writer(overwrite_by_pkeys=["PK", "SK"]) as batch:
@@ -82,7 +200,7 @@ class PlanService:
                 symbol = stock["symbol"]
                 item = {
                     "PK": f"USER#{user_id}",
-                    "SK": f"WISHLIST#{symbol}",
+                    "SK": f"{self._wishlist_item_prefix(descriptor)}{symbol}",
                     "symbol": symbol,
                     "company": stock.get("company") or symbol,
                     "created_at": now,
@@ -91,10 +209,11 @@ class PlanService:
                 saved.append({key: item[key] for key in ("symbol", "company", "created_at")})
         return saved
 
-    def remove_from_wishlist(self, user_id, symbol):
+    def remove_from_wishlist(self, user_id, symbol, wishlist_id=None):
+        descriptor = self._resolve_wishlist(user_id, wishlist_id, writing=True)
         self.table.delete_item(Key={
             "PK": f"USER#{user_id}",
-            "SK": f"WISHLIST#{symbol}",
+            "SK": f"{self._wishlist_item_prefix(descriptor)}{symbol}",
         })
 
     def ensure_user_with_status(self, user):

@@ -46,6 +46,26 @@ python src/app.py
 
 Open `http://127.0.0.1:5050/` in your browser.
 
+## Named wishlists
+
+Signed-in users can create up to five named wishlists. A stock's heart opens a
+list picker; the first save offers **Create & add** instead of creating a list
+automatically. Stocks can belong to several lists. Wishlist and Wishlist News
+have separate list selectors, and the advanced screener can screen a selected
+wishlist or save all its matches to a chosen list. Saving and screening do not
+consume stock-detail quota.
+
+No new DynamoDB table, index, environment variable, or data cleanup is needed.
+The existing table stores the list catalog at `USER#<sub>` / `WISHLISTS` and
+new memberships at `USER#<sub>` / `WISHLIST_ITEM#<list-id>#<symbol>`.
+Existing `WISHLIST#<symbol>` records are preserved and presented as **My Wishlist**,
+which counts toward the five-list limit. New users start with no lists.
+
+Deploy the backend, template, and `src/static/wishlist.js` together. The existing
+table permissions (`GetItem`, `Query`, `PutItem`, `DeleteItem`, `BatchWriteItem`)
+cover these operations. List ownership, the five-list cap, and unique names
+(case-insensitive, 1–40 characters) are enforced server-side.
+
 ## Admin plan and quota management
 
 The private `scripts/manage_user_plan.py` command can grant a subscription

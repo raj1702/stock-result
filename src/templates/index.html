@@ -839,6 +839,36 @@
       .wishlist-card .wishlist-list { min-height:0; margin-top:8px; padding-right:8px; overflow-y:scroll; scrollbar-width:none; }
       .wishlist-card .wishlist-list::-webkit-scrollbar { width:0; }
       .wishlist-card .calendar-scroll-rail { top:68px; right:5px; bottom:12px; }
+      .wishlist-tabs-bar { display:flex; flex:0 0 auto; align-items:center; gap:8px; min-width:0; margin:8px 0 10px; border-bottom:1px solid #e2e8f0; }
+      .wishlist-subtabs { display:flex; flex:1 1 auto; gap:5px; min-width:0; overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:thin; scrollbar-color:#94a3b8 transparent; }
+      .wishlist-subtab { flex:0 0 auto; max-width:180px; padding:11px 12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border:0; border-bottom:3px solid transparent; background:transparent; color:#64748b; font:inherit; font-size:12px; font-weight:700; cursor:pointer; }
+      .wishlist-subtab[aria-selected="true"] { border-bottom-color:#2563eb; color:#175cd3; background:#eff6ff; }
+      .wishlist-create-button { flex:0 0 auto; min-width:40px; min-height:40px; padding:6px 10px; margin-bottom:4px; border:1px solid #cbd5e1; border-radius:9px; background:#fff; color:#175cd3; font-size:15px; font-weight:750; cursor:pointer; }
+      .wishlist-subtab:focus-visible, .wishlist-create-button:focus-visible { outline:2px solid #2563eb; outline-offset:-2px; }
+      .wishlist-create-button:disabled { opacity:.45; cursor:not-allowed; }
+      #advanced-wishlist-field[hidden] { display:none; }
+      #wishlist-picker { position:fixed; inset:0; z-index:150; display:flex; justify-content:center; align-items:center; padding:16px; background:rgba(15,23,42,.45); backdrop-filter:blur(5px); -webkit-backdrop-filter:blur(5px); }
+      #wishlist-picker[hidden], #wishlist-create-form[hidden], #wishlist-picker-new[hidden], #wishlist-picker-choices[hidden] { display:none; }
+      .wishlist-picker-card { width:100%; max-width:430px; max-height:85dvh; overflow-y:auto; box-sizing:border-box; border:1px solid #e2e8f0; border-radius:20px; padding:24px; background:#fff; color:#1e293b; box-shadow:0 24px 80px rgba(15,23,42,.2); }
+      .wishlist-picker-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+      .wishlist-picker-heading h2 { margin:0; min-width:0; overflow-wrap:anywhere; font-size:21px; }
+      #wishlist-picker-close { flex:0 0 auto; width:40px; height:40px; padding:0; border:0; border-radius:8px; background:#f1f5f9; color:#475569; font-size:24px; cursor:pointer; }
+      #wishlist-picker-hint { margin:9px 0 18px; color:#64748b; font-size:13px; line-height:1.5; }
+      #wishlist-picker-choices { display:grid; gap:8px; }
+      .wishlist-picker-option { display:flex; align-items:center; justify-content:space-between; gap:12px; min-width:0; padding:13px 14px; border:1px solid #e2e8f0; border-radius:11px; background:#f8fafc; color:#1e293b; text-align:left; cursor:pointer; }
+      .wishlist-picker-option:hover { border-color:#93c5fd; background:#eff6ff; }
+      .wishlist-picker-name { min-width:0; overflow-wrap:anywhere; font-size:14px; font-weight:750; }
+      .wishlist-picker-name small { display:block; margin-top:3px; color:#64748b; font-size:11px; font-weight:500; }
+      .wishlist-picker-action { flex:0 0 auto; color:#175cd3; font-size:12px; font-weight:700; }
+      #wishlist-picker-new { margin-top:14px; padding:12px; width:100%; border:1px dashed #cbd5e1; border-radius:10px; background:#fff; color:#175cd3; font-weight:700; cursor:pointer; }
+      #wishlist-create-form { display:grid; gap:10px; margin-top:16px; }
+      #wishlist-create-form label { font-size:13px; font-weight:700; }
+      #wishlist-name { width:100%; min-width:0; box-sizing:border-box; padding:12px; border:1px solid #cbd5e1; border-radius:9px; color:#1e293b; font-size:16px; }
+      #wishlist-create-submit { min-height:44px; border:0; border-radius:9px; background:#2563eb; color:#fff; font-size:14px; font-weight:750; cursor:pointer; }
+      #wishlist-picker button:disabled, #wishlist-picker input:disabled { opacity:.5; cursor:not-allowed; }
+      #wishlist-picker-error { margin:12px 0 0; color:#b42318; font-size:13px; line-height:1.5; }
+      #wishlist-picker-error:empty { display:none; }
+      @media (max-width:480px) { .wishlist-picker-card { padding:18px; } .wishlist-subtab { max-width:145px; padding:11px 9px; } }
       .wishlist-news-card .calendar-header { flex: 0 0 auto; }
       .wishlist-news-list { display: grid; flex: 1 1 auto; min-height: 0; gap: 7px; margin: 2px -3px 0 0; padding: 0 7px 0 0; overflow-x: hidden; overflow-y: scroll; overscroll-behavior: contain; scrollbar-width:none; list-style: none; }
       .wishlist-news-list::-webkit-scrollbar { width:0; }
@@ -1263,9 +1293,10 @@
         </section>
         <section id="wishlist-card" class="wishlist-card" hidden aria-labelledby="wishlist-title">
           <header class="calendar-header">
-            <div><span class="calendar-kicker">Your saved stocks</span><h2 id="wishlist-title">My Wishlist</h2><p class="calendar-source">Stocks saved for quick access</p></div>
+            <div><span class="calendar-kicker">Your saved stocks</span><h2 id="wishlist-title">My Wishlists</h2><p class="calendar-source">Up to 5 lists · Saved across devices</p></div>
           </header>
           {% if current_user %}
+          <div id="wishlist-tabs" class="wishlist-tabs-bar" aria-label="Your wishlists"></div>
           <div id="wishlist-list" class="wishlist-list"><div class="wishlist-empty">Loading your wishlist…</div></div>
           {% else %}
           <div class="wishlist-auth-prompt">
@@ -1280,6 +1311,7 @@
             <span id="wishlist-news-count" class="calendar-count" hidden>0</span>
           </header>
           {% if current_user %}
+          <div id="wishlist-news-tabs" class="wishlist-tabs-bar" aria-label="Wishlist news lists"></div>
           <p id="wishlist-news-status" class="wishlist-news-empty">Loading recent wishlist news…</p>
           {% else %}
           <div id="wishlist-news-status" class="wishlist-auth-prompt">
@@ -1415,6 +1447,7 @@
         <div class="advanced-filter-card">
           <div class="advanced-filter-top">
             <label>Stock universe<select id="advanced-index-select"><option value="nifty-50">Nifty 50</option><option value="nifty-next-50">Nifty Next 50</option><option value="midcap-150">Midcap 150</option><option value="smallcap-250">Smallcap 250</option><option value="microcap-250">Nifty Microcap 250</option>{% if current_user %}<option value="wishlist">Wishlist</option>{% endif %}</select></label>
+            {% if current_user %}<label id="advanced-wishlist-field" hidden>Choose wishlist<select id="advanced-wishlist-select"><option value="">Create a wishlist first</option></select></label>{% endif %}
             <span class="advanced-filter-note">Free to screen · Full stock analysis uses your plan quota</span>
           </div>
           <div id="advanced-criteria"></div>
@@ -1448,6 +1481,21 @@
         <div id="search-match-list" class="search-match-list"></div>
       </div>
     </section>
+    <section id="wishlist-picker" hidden role="dialog" aria-modal="true" aria-labelledby="wishlist-picker-title" aria-describedby="wishlist-picker-hint">
+      <div class="wishlist-picker-card">
+        <div class="wishlist-picker-heading"><h2 id="wishlist-picker-title">Save to wishlist</h2><button id="wishlist-picker-close" type="button" aria-label="Close wishlist picker">×</button></div>
+        <p id="wishlist-picker-hint">Choose a wishlist.</p>
+        <div id="wishlist-picker-choices"></div>
+        <button id="wishlist-picker-new" type="button">+ Create a new wishlist</button>
+        <form id="wishlist-create-form" hidden>
+          <label for="wishlist-name">Wishlist name</label>
+          <input id="wishlist-name" name="wishlist-name" placeholder="e.g. Long-term picks" maxlength="40" required autocomplete="off">
+          <button id="wishlist-create-submit" type="submit">Create wishlist</button>
+        </form>
+        <p id="wishlist-picker-error" role="alert" aria-live="polite"></p>
+      </div>
+    </section>
+    <script src="{{ url_for('static', filename='wishlist.js') }}?v=1"></script>
     <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
     <script>
       const form = document.getElementById('search-form');
@@ -1563,113 +1611,7 @@
       const stockResultCacheTtlMs = 12 * 60 * 60 * 1000;
       const minimumAnalysisDisplayMs = 1800;
       const currentUserAuthenticated = {{ (current_user is not none)|tojson }};
-      const wishlistItems = new Map();
-      let wishlistLoaded = false;
       let stockUpdatesRequestId = 0;
-      function updateWishlistHearts() {
-        document.querySelectorAll('.wishlist-heart').forEach((button) => {
-          const saved = wishlistItems.has(button.dataset.symbol);
-          button.classList.toggle('saved', saved);
-          button.textContent = saved ? '♥' : '♡';
-          button.setAttribute('aria-pressed', String(saved));
-          button.setAttribute('aria-label', `${saved ? 'Remove' : 'Add'} ${button.dataset.symbol} ${saved ? 'from' : 'to'} wishlist`);
-          button.title = saved ? 'Remove from wishlist' : 'Add to wishlist';
-        });
-      }
-      async function loadWishlist(force = false) {
-        if (!currentUserAuthenticated || (wishlistLoaded && !force)) return;
-        const response = await fetch('/api/wishlist');
-        const data = await readJson(response);
-        if (!response.ok) throw new Error(data.error || 'Unable to load wishlist.');
-        wishlistItems.clear();
-        (data.items || []).forEach((item) => wishlistItems.set(item.symbol, item));
-        wishlistLoaded = true;
-        updateWishlistHearts();
-      }
-      async function toggleWishlist(symbol, company, button) {
-        if (!currentUserAuthenticated) {
-          showAuthGate({
-            title: 'Save stocks to your wishlist',
-            message: 'Sign in or create a free account to keep your saved stocks available across devices.',
-          });
-          return;
-        }
-        button.disabled = true;
-        try {
-          const saved = wishlistItems.has(symbol);
-          const response = await fetch(saved ? `/api/wishlist/${encodeURIComponent(symbol)}` : '/api/wishlist', {
-            method: saved ? 'DELETE' : 'POST',
-            headers: saved ? {} : { 'Content-Type': 'application/json' },
-            body: saved ? null : JSON.stringify({ symbol, company }),
-          });
-          const data = await readJson(response);
-          if (!response.ok) throw new Error(data.error || 'Unable to update wishlist.');
-          if (saved) wishlistItems.delete(symbol);
-          else wishlistItems.set(symbol, data.item);
-          updateWishlistHearts();
-          if (wishlistCard && !wishlistCard.hidden) renderWishlist();
-          loadWishlistNews();
-        } catch (error) {
-          window.alert(error.message);
-        } finally {
-          button.disabled = false;
-        }
-      }
-      function makeWishlistHeart(symbol, company = symbol) {
-        const normalizedSymbol = String(symbol).toUpperCase();
-        const button = Object.assign(document.createElement('button'), {
-          className: 'wishlist-heart', type: 'button', textContent: '♡',
-        });
-        button.dataset.symbol = normalizedSymbol;
-        const saved = wishlistItems.has(normalizedSymbol);
-        button.classList.toggle('saved', saved);
-        button.textContent = saved ? '♥' : '♡';
-        button.setAttribute('aria-pressed', String(saved));
-        button.setAttribute('aria-label', `${saved ? 'Remove' : 'Add'} ${normalizedSymbol} ${saved ? 'from' : 'to'} wishlist`);
-        button.title = saved ? 'Remove from wishlist' : 'Add to wishlist';
-        button.addEventListener('click', (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          toggleWishlist(normalizedSymbol, company || normalizedSymbol, button);
-        });
-        updateWishlistHearts();
-        return button;
-      }
-      function renderWishlist() {
-        if (!wishlistList) return;
-        stopCalendarMarquees(wishlistCard);
-        wishlistList.replaceChildren();
-        const items = [...wishlistItems.values()].sort((a, b) => (a.company || a.symbol).localeCompare(b.company || b.symbol));
-        if (!items.length) {
-          wishlistList.append(Object.assign(document.createElement('div'), { className: 'wishlist-empty', textContent: 'Your wishlist is empty. Tap the heart beside any stock to save it here.' }));
-          return;
-        }
-        items.forEach((item) => {
-          const row = Object.assign(document.createElement('article'), { className: 'wishlist-item' });
-          const company = Object.assign(document.createElement('div'), { className: 'wishlist-company', textContent: item.company || item.symbol });
-          company.append(Object.assign(document.createElement('span'), { textContent: item.symbol }));
-          const details = Object.assign(document.createElement('button'), { className: 'screening-details-button', type: 'button', textContent: 'More details →' });
-          details.addEventListener('click', () => {
-            openFeatureStockDetails(item.symbol, "wishlist");
-          });
-          row.append(company, makeWishlistHeart(item.symbol, item.company), details);
-          wishlistList.append(row);
-        });
-        showPersistentScrollIndicator(wishlistList);
-      }
-      async function openWishlist() {
-        activateIntelligenceTab('wishlist');
-        if (!currentUserAuthenticated || !wishlistList) return;
-        wishlistList.innerHTML = '<div class="wishlist-empty">Loading your wishlist…</div>';
-        try {
-          await loadWishlist(true);
-          renderWishlist();
-        } catch (error) {
-          wishlistList.replaceChildren(Object.assign(document.createElement('div'), {
-            className: 'wishlist-empty', textContent: error.message,
-          }));
-        }
-      }
       function closeSearchMatches() {
         searchMatchOverlay.hidden = true;
         document.body.style.removeProperty('overflow');
@@ -2065,6 +2007,12 @@
             rail.append(Object.assign(document.createElement('span'), { className: 'calendar-scroll-thumb' }));
             card.append(rail);
           }
+          if (card.matches('.wishlist-card, .wishlist-news-card')) {
+            const cardBounds = card.getBoundingClientRect();
+            const listBounds = list.getBoundingClientRect();
+            rail.style.top = `${listBounds.top - cardBounds.top}px`;
+            rail.style.bottom = `${Math.max(0, cardBounds.bottom - listBounds.bottom)}px`;
+          }
           const thumb = rail.querySelector('.calendar-scroll-thumb');
           const update = () => {
             const thumbHeight = Math.max(20, rail.clientHeight * (list.clientHeight / list.scrollHeight));
@@ -2170,7 +2118,10 @@
       }
       intelligenceTabs.forEach((tab) => tab.addEventListener('click', () => {
         if (tab.dataset.intelligenceTab === 'wishlist') openWishlist();
-        else activateIntelligenceTab(tab.dataset.intelligenceTab);
+        else {
+          activateIntelligenceTab(tab.dataset.intelligenceTab);
+          if (tab.dataset.intelligenceTab === 'news') loadWishlistNews();
+        }
       }));
       calendarDayTabs.forEach((tab) => tab.addEventListener('click', () => {
         selectedCalendarDay = Number(tab.dataset.calendarDay);
@@ -2222,21 +2173,6 @@
         wishlistNewsCount.textContent = data.count;
         wishlistNewsCount.hidden = false;
         showPersistentScrollIndicator(wishlistNewsList);
-      }
-      async function loadWishlistNews() {
-        if (!wishlistNewsCard) return;
-        if (!currentUserAuthenticated) return;
-        try {
-          const response = await fetch('/api/wishlist/news');
-          const data = await readJson(response);
-          if (!response.ok) throw new Error(data.error || 'Wishlist news is temporarily unavailable.');
-          renderWishlistNews(data);
-        } catch (error) {
-          wishlistNewsStatus.textContent = error.message;
-          wishlistNewsStatus.hidden = false;
-          wishlistNewsList.hidden = true;
-          wishlistNewsCount.hidden = true;
-        }
       }
       function renderStockUpdateEvents(events) {
         stopCalendarMarquees(stockEventsList.closest('.stock-update-section'));
@@ -2976,6 +2912,7 @@
         fullIndexScreeningButton.focus();
       }
       function openFeatureStockDetails(symbol, origin) {
+        const originWishlistId = activeWishlistId;
         const origins = {
           screening: {
             label: "screening results", overlay: screeningOverlay, close: closeFullScreening,
@@ -2987,7 +2924,12 @@
           },
           wishlist: {
             label: "wishlist", overlay: homeIntelligenceGrid,
-            scrollElements: [wishlistList], activate: () => activateIntelligenceTab('wishlist'),
+            scrollElements: [wishlistList], activate: () => {
+              activeWishlistId = originWishlistId;
+              activateIntelligenceTab('wishlist');
+              renderWishlistTabs();
+              renderWishlist();
+            },
           },
         };
         const selectedOrigin = origins[origin];
@@ -3151,48 +3093,18 @@
         });
       }
       async function addAllAdvancedMatchesToWishlist() {
-        if (!currentUserAuthenticated) {
-          showAuthGate({
-            title: "Save screening results",
-            message: "Sign in or create a free account to add these stocks to your wishlist.",
-          });
-          return;
-        }
         const runId = advancedScreenerRunId;
         const matches = latestAdvancedMatches.slice();
-        await loadWishlist();
-        if (runId !== advancedScreenerRunId) return;
-        const unsaved = matches.filter((stock) => !wishlistItems.has(stock.symbol));
-        if (!unsaved.length) {
-          advancedScreenerStatus.textContent = "All matching stocks are already in your wishlist.";
-          return;
-        }
-        advancedAddAllWishlist.disabled = true;
-        advancedAddAllWishlist.textContent = "Adding to wishlist…";
-        try {
-          const response = await fetch("/api/wishlist/bulk", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ items: unsaved.map(({ symbol, company }) => ({ symbol, company })) }),
-          });
-          const data = await readJson(response);
-          if (!response.ok) throw new Error(data.error || "Unable to update wishlist.");
-          (data.items || []).forEach((item) => wishlistItems.set(item.symbol, item));
-          wishlistLoaded = true;
-          updateWishlistHearts();
-          loadWishlistNews();
-          if (runId === advancedScreenerRunId) {
-            advancedScreenerStatus.textContent = "Added " + data.count + (data.count === 1 ? " stock" : " stocks") + " to your wishlist.";
-            advancedAddAllWishlist.textContent = "✓ All results saved";
-          }
-        } catch (error) {
-          if (runId === advancedScreenerRunId) {
-            advancedScreenerStatus.textContent = error.message;
-            advancedAddAllWishlist.textContent = "♥ Try adding all again";
-          }
-        } finally {
-          if (runId === advancedScreenerRunId) advancedAddAllWishlist.disabled = false;
-        }
+        if (!matches.length) return;
+        await openWishlistPicker({
+          items: matches, bulk: true,
+          onSaved: ({ count, name }) => {
+            if (runId !== advancedScreenerRunId) return;
+            advancedScreenerStatus.textContent = count
+              ? 'Added ' + count + (count === 1 ? ' stock to ' : ' stocks to ') + name + '.'
+              : 'All matching stocks are already in ' + name + '.';
+          },
+        }, advancedAddAllWishlist);
       }
 
       async function runAdvancedScreener() {
@@ -3213,6 +3125,7 @@
         latestAdvancedMatches = [];
         advancedAddAllWishlist.hidden = true;
         const indexName = advancedIndexSelect.value;
+        const selectedWishlistId = document.getElementById('advanced-wishlist-select')?.value || '';
         const endpoint = `/${indexName}`;
         setAdvancedScreenerRunning(true);
         advancedProgressBar.style.width = '0%';
@@ -3220,8 +3133,10 @@
         try {
           let stocks;
           if (indexName === 'wishlist') {
+            if (!selectedWishlistId) throw new Error('Create and select a wishlist before running the screener.');
             await loadWishlist(true);
-            stocks = [...wishlistItems.values()];
+            if (!wishlistItemsById.has(selectedWishlistId)) throw new Error('This wishlist is unavailable. Select a wishlist and try again.');
+            stocks = [...wishlistItemsById.get(selectedWishlistId).values()];
           } else {
             stocks = indexStocksCache.get(endpoint);
             if (!stocks) {
@@ -3242,7 +3157,8 @@
             while (cursor < stocks.length && runId === advancedScreenerRunId) {
               const stock = stocks[cursor++];
               try {
-                const response = await fetch(`/screener-data/${encodeURIComponent(indexName)}/${encodeURIComponent(stock.symbol)}`);
+                const listQuery = indexName === 'wishlist' ? `?wishlist_id=${encodeURIComponent(selectedWishlistId)}` : '';
+                const response = await fetch(`/screener-data/${encodeURIComponent(indexName)}/${encodeURIComponent(stock.symbol)}${listQuery}`);
                 const data = await readJson(response);
                 if (runId !== advancedScreenerRunId) return;
                 if (response.ok) {
@@ -3659,6 +3575,7 @@
         const pe = Number(data.pe_ratio);
         const lastClose = Number(data.last_close_price);
         const marketCapCrore = Number(data.market_cap_crore);
+        const roce = Number(data.roce);
         const symbolItem = addSummaryItem('NSE Symbol', data.symbol, 'symbol');
         symbolItem.append(makeWishlistHeart(data.symbol, data.company || data.symbol));
         if (Number.isFinite(pe) && pe > 0) addSummaryItem('P/E', Math.round(pe).toLocaleString('en-IN'));
@@ -3670,6 +3587,11 @@
             minimumFractionDigits: 2, maximumFractionDigits: 2,
           })}`;
           addSummaryItem('LCP', lcpValue, 'lcp');
+        }
+        if (Number.isFinite(roce)) {
+          addSummaryItem('ROCE', `${roce.toLocaleString('en-IN', {
+            minimumFractionDigits: 2, maximumFractionDigits: 2,
+          })}%`, 'roce');
         }
         renderQuarterlyTable(data.quarterly_results);
         renderAnalysis(data.analysis);
@@ -3791,6 +3713,34 @@
       });
       document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape' && !searchMatchOverlay.hidden) closeSearchMatches();
+      });
+      document.getElementById('wishlist-picker-close').addEventListener('click', closeWishlistPicker);
+      document.getElementById('wishlist-picker').addEventListener('click', (event) => {
+        if (event.target.id === 'wishlist-picker') closeWishlistPicker();
+      });
+      document.getElementById('wishlist-picker-new').addEventListener('click', () => {
+        document.getElementById('wishlist-create-form').hidden = false;
+        document.getElementById('wishlist-name').focus({ preventScroll: true });
+      });
+      document.getElementById('wishlist-create-form').addEventListener('submit', createWishlistFromPicker);
+      document.addEventListener('keydown', (event) => {
+        const picker = document.getElementById('wishlist-picker');
+        if (picker.hidden) return;
+        if (event.key === 'Escape') {
+          event.preventDefault(); event.stopImmediatePropagation(); closeWishlistPicker();
+        } else if (event.key === 'Tab') {
+          const controls = [...picker.querySelectorAll('button:not(:disabled), input:not(:disabled)')].filter((control) => control.offsetParent !== null);
+          const first = controls[0], last = controls[controls.length - 1];
+          if (!first) { event.preventDefault(); return; }
+          if (event.shiftKey && (document.activeElement === first || !picker.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
+          else if (!event.shiftKey && (document.activeElement === last || !picker.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
+        }
+      }, true);
+      advancedIndexSelect.addEventListener('change', async () => {
+        updateAdvancedWishlistSelector();
+        if (advancedIndexSelect.value !== 'wishlist') return;
+        try { await loadWishlist(true); updateAdvancedWishlistSelector(); }
+        catch (error) { advancedFilterError.textContent = error.message; advancedFilterError.hidden = false; }
       });
       loadWishlist().catch(() => {});
       loadPlanCard();

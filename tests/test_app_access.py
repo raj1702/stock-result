@@ -12,6 +12,7 @@ from services import stock_service as stock_service_module  # noqa: E402
 class FakeStockService:
     def __init__(self):
         self.fetch_calls = 0
+        self.news_stocks = []
 
     def resolve_symbol(self, query):
         return query.upper() if query else None
@@ -48,6 +49,7 @@ class FakeStockService:
         }
 
     def wishlist_news(self, stocks):
+        self.news_stocks.append(stocks)
         return {"items": [], "count": 0, "wishlist_empty": not stocks, "lookback_days": 7}
 
     def upcoming_stock_events(self, symbol):
@@ -80,6 +82,12 @@ class FakePlanService:
         self.allowed = allowed
         self.recorded = []
         self.bulk_saved = []
+        self.wishlists = [{
+            "id": "legacy", "name": "My Wishlist", "created_at": "2026-09-07T10:00:00+05:30",
+        }]
+        self.wishlist_items = {"legacy": [
+            {"symbol": "INFY", "company": "Infosys", "created_at": "2026-09-07T10:00:00+05:30"},
+        ]}
 
     def can_access_stock(self, _user_id, _symbol):
         return {
@@ -109,18 +117,59 @@ class FakePlanService:
             "used_symbols": [],
         }
 
-    def list_wishlist(self, _user_id):
-        return [{"symbol": "INFY", "company": "Infosys", "created_at": "2026-09-07T10:00:00+05:30"}]
+    def list_wishlists(self, _user_id):
+        return self.wishlists
 
-    def save_to_wishlist(self, _user_id, symbol, company):
-        return {"symbol": symbol, "company": company, "created_at": "2026-09-07T10:00:00+05:30"}
+    def create_wishlist(self, _user_id, name):
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 40:
+            raise app_module.WishlistError("Invalid wishlist name.")
+        name = name.strip()
+        if any(item["name"].casefold() == name.casefold() for item in self.wishlists):
+            raise app_module.WishlistError("A wishlist with this name already exists.", 409)
+        if len(self.wishlists) >= 5:
+            raise app_module.WishlistError("You can create up to 5 wishlists.", 409)
+        descriptor = {
+            "id": f"list-{len(self.wishlists)}", "name": name, "created_at": "2026-09-13T10:00:00+05:30",
+        }
+        self.wishlists.append(descriptor)
+        self.wishlist_items[descriptor["id"]] = []
+        return descriptor
 
-    def remove_from_wishlist(self, _user_id, _symbol):
-        return None
+    def _selected_wishlist(self, wishlist_id, writing=False):
+        if wishlist_id is None:
+            if len(self.wishlists) == 1 and (not writing or self.wishlists[0]["id"] == "legacy"):
+                return self.wishlists[0]["id"]
+            if not self.wishlists and not writing:
+                return None
+            raise app_module.WishlistError("Select a wishlist first.")
+        if not isinstance(wishlist_id, str) or not wishlist_id:
+            raise app_module.WishlistError("Invalid wishlist selection.")
+        if wishlist_id not in self.wishlist_items:
+            raise app_module.WishlistError("Wishlist not found.", 404)
+        return wishlist_id
 
-    def save_many_to_wishlist(self, _user_id, stocks):
+    def list_wishlist(self, _user_id, wishlist_id=None):
+        selected = self._selected_wishlist(wishlist_id)
+        return self.wishlist_items.get(selected, [])
+
+    def save_to_wishlist(self, _user_id, symbol, company, wishlist_id=None):
+        selected = self._selected_wishlist(wishlist_id, writing=True)
+        item = {"symbol": symbol, "company": company, "created_at": "2026-09-07T10:00:00+05:30"}
+        self.wishlist_items[selected] = [
+            stock for stock in self.wishlist_items[selected] if stock["symbol"] != symbol
+        ] + [item]
+        return item
+
+    def remove_from_wishlist(self, _user_id, symbol, wishlist_id=None):
+        selected = self._selected_wishlist(wishlist_id, writing=True)
+        self.wishlist_items[selected] = [
+            stock for stock in self.wishlist_items[selected] if stock["symbol"] != symbol
+        ]
+
+    def save_many_to_wishlist(self, user_id, stocks, wishlist_id=None):
+        self._selected_wishlist(wishlist_id, writing=True)
         self.bulk_saved.extend(stocks)
-        return [{**stock, "created_at": "2026-09-08T10:00:00+05:30"} for stock in stocks]
+        return [self.save_to_wishlist(user_id, stock["symbol"], stock["company"], wishlist_id) for stock in stocks]
 
 
 @pytest.fixture
@@ -317,6 +366,109 @@ def test_wishlist_actions_do_not_consume_stock_quota(client):
     assert plan.recorded == []
 
 
+def test_named_wishlist_collection_starts_empty_and_validates_creation(client):
+    browser, stock, plan = client
+    plan.wishlists = []
+    plan.wishlist_items = {}
+    assert browser.get("/api/wishlists").get_json() == {"wishlists": [], "limit": 5}
+    assert browser.get("/api/wishlist").get_json() == {"items": [], "count": 0}
+    created = browser.post("/api/wishlists", json={"name": "  Long term  "})
+    assert created.status_code == 201
+    descriptor = created.get_json()["wishlist"]
+    assert set(descriptor) == {"id", "name", "created_at"}
+    assert descriptor["name"] == "Long term"
+    assert browser.get("/api/wishlists").get_json() == {"wishlists": [descriptor], "limit": 5}
+    assert browser.post("/api/wishlists", json={"name": "LONG TERM"}).status_code == 409
+    for name in ("", " \n ", "x" * 41, None, ["name"]):
+        assert browser.post("/api/wishlists", json={"name": name}).status_code == 400
+    assert browser.post("/api/wishlists", json=["invalid"]).status_code == 400
+    for index in range(4):
+        assert browser.post("/api/wishlists", json={"name": f"List {index}"}).status_code == 201
+    assert browser.post("/api/wishlists", json={"name": "Sixth"}).status_code == 409
+    assert len(browser.get("/api/wishlists").get_json()["wishlists"]) == 5
+    assert stock.fetch_calls == 0
+    assert plan.recorded == []
+
+
+def test_selected_wishlist_actions_news_and_screener_stay_in_selected_universe(client):
+    browser, stock, plan = client
+    plan.allowed = False
+    created = browser.post("/api/wishlists", json={"name": "Other stocks"}).get_json()["wishlist"]
+    wishlist_id = created["id"]
+    assert browser.post("/api/wishlist", json={
+        "wishlist_id": wishlist_id, "symbol": "TCS", "company": "Tata Consultancy Services",
+    }).status_code == 201
+    assert browser.post("/api/wishlist/bulk", json={
+        "wishlist_id": wishlist_id, "items": [{"symbol": "HDFCBANK"}, {"symbol": "TCS"}],
+    }).status_code == 201
+    selected = browser.get(f"/api/wishlist?wishlist_id={wishlist_id}").get_json()
+    assert {item["symbol"] for item in selected["items"]} == {"TCS", "HDFCBANK"}
+    assert [item["symbol"] for item in browser.get("/api/wishlist?wishlist_id=legacy").get_json()["items"]] == ["INFY"]
+    assert browser.get(f"/api/wishlist/news?wishlist_id={wishlist_id}").status_code == 200
+    assert {item["symbol"] for item in stock.news_stocks[-1]} == {"TCS", "HDFCBANK"}
+    assert browser.get(f"/screener-data/wishlist/INFY?wishlist_id={wishlist_id}").status_code == 404
+    assert stock.fetch_calls == 0
+    assert browser.get(f"/screener-data/wishlist/TCS?wishlist_id={wishlist_id}").status_code == 200
+    assert browser.delete(f"/api/wishlist/TCS?wishlist_id={wishlist_id}").status_code == 200
+    assert [item["symbol"] for item in browser.get(f"/api/wishlist?wishlist_id={wishlist_id}").get_json()["items"]] == ["HDFCBANK"]
+    assert plan.recorded == []
+
+
+@pytest.mark.parametrize(("method", "endpoint", "payload"), [
+    ("get", "/api/wishlist?wishlist_id=unknown", None),
+    ("get", "/api/wishlist/news?wishlist_id=unknown", None),
+    ("get", "/screener-data/wishlist/INFY?wishlist_id=unknown", None),
+    ("delete", "/api/wishlist/INFY?wishlist_id=unknown", None),
+    ("post", "/api/wishlist", {"wishlist_id": "unknown", "symbol": "INFY"}),
+    ("post", "/api/wishlist/bulk", {"wishlist_id": "unknown", "items": [{"symbol": "INFY"}]}),
+])
+def test_unknown_wishlist_is_rejected_before_stock_work(client, method, endpoint, payload):
+    browser, stock, plan = client
+    response = getattr(browser, method)(endpoint, json=payload)
+    assert response.status_code == 404
+    assert stock.fetch_calls == 0
+    assert stock.news_stocks == []
+    assert plan.recorded == []
+
+
+@pytest.mark.parametrize(("method", "endpoint", "payload"), [
+    ("post", "/api/wishlist", {"symbol": "INFY"}),
+    ("post", "/api/wishlist/bulk", {"items": [{"symbol": "INFY"}]}),
+    ("delete", "/api/wishlist/INFY", None),
+])
+def test_new_user_wishlist_writes_require_explicit_creation_and_selection(client, method, endpoint, payload):
+    browser, stock, plan = client
+    plan.wishlists = []
+    plan.wishlist_items = {}
+    response = getattr(browser, method)(endpoint, json=payload)
+    assert response.status_code == 400
+    assert browser.get("/api/wishlists").get_json()["wishlists"] == []
+    assert stock.fetch_calls == 0
+    assert plan.recorded == []
+
+
+@pytest.mark.parametrize(("method", "endpoint", "payload"), [
+    ("get", "/api/wishlists", None),
+    ("post", "/api/wishlists", {"name": "New"}),
+    ("get", "/api/wishlist?wishlist_id=legacy", None),
+    ("get", "/api/wishlist/news?wishlist_id=legacy", None),
+    ("get", "/screener-data/wishlist/INFY?wishlist_id=legacy", None),
+    ("delete", "/api/wishlist/INFY?wishlist_id=legacy", None),
+    ("post", "/api/wishlist", {"wishlist_id": "legacy", "symbol": "INFY"}),
+    ("post", "/api/wishlist/bulk", {"wishlist_id": "legacy", "items": [{"symbol": "INFY"}]}),
+])
+def test_wishlist_endpoints_require_signin(client, method, endpoint, payload):
+    browser, stock, plan = client
+    with browser.session_transaction() as session:
+        session.clear()
+    response = getattr(browser, method)(endpoint, json=payload)
+    assert response.status_code == 401
+    assert response.get_json()["auth_required"] is True
+    assert stock.fetch_calls == 0
+    assert stock.news_stocks == []
+    assert plan.recorded == []
+
+
 def test_microcap_screening_and_details_preserve_quota_rules(client):
     browser, stock, plan = client
     plan.allowed = False
@@ -380,6 +532,25 @@ def test_wishlist_can_be_screened_and_results_bulk_saved_without_quota(client):
     assert saved.status_code == 201
     assert saved.get_json()["count"] == 2
     assert {item["symbol"] for item in plan.bulk_saved} == {"INFY", "TCS"}
+    assert plan.recorded == []
+
+
+@pytest.mark.parametrize(("count", "status"), [(500, 201), (501, 400)])
+def test_bulk_wishlist_limit_rejects_oversized_requests_without_partial_saves(client, count, status):
+    browser, stock, plan = client
+    response = browser.post("/api/wishlist/bulk", json={
+        "wishlist_id": "legacy",
+        "items": [{"symbol": f"STOCK{index}"} for index in range(count)],
+    })
+    assert response.status_code == status
+    if status == 201:
+        assert response.get_json()["count"] == count
+        assert len(plan.bulk_saved) == count
+    else:
+        assert "500" in response.get_json()["error"]
+        assert plan.bulk_saved == []
+        assert [item["symbol"] for item in plan.wishlist_items["legacy"]] == ["INFY"]
+    assert stock.fetch_calls == 0
     assert plan.recorded == []
 
 

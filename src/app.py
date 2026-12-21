@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 from authlib.integrations.flask_client import OAuth
 from dotenv import load_dotenv
 from flask import Flask, Response, jsonify, redirect, render_template, request, session, url_for
-from services.plan_service import PlanService
+from services.plan_service import PlanService, WISHLIST_LIMIT, WishlistError
 from services.payment_service import PaymentService
 from services.secret_loader import load_runtime_secrets
 from services.stock_service import StockService
@@ -372,6 +372,34 @@ def plan_status():
         return jsonify({"error": "Your plan is temporarily unavailable."}), 503
 
 
+@app.route('/api/wishlists', methods=['GET', 'POST'])
+def wishlists():
+    user = session.get("user")
+    if not user:
+        return jsonify({
+            "auth_required": True,
+            "error": "Sign in to use your wishlists.",
+            "login_url": "/login?next=/",
+            "signup_url": "/signup?next=/",
+        }), 401
+    try:
+        if request.method == 'GET':
+            return jsonify({
+                "wishlists": plan_service.list_wishlists(user["sub"]),
+                "limit": WISHLIST_LIMIT,
+            }), 200
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"error": "Provide a wishlist name."}), 400
+        descriptor = plan_service.create_wishlist(user["sub"], payload.get("name"))
+        return jsonify({"wishlist": descriptor}), 201
+    except WishlistError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
+    except Exception:
+        app.logger.exception("Wishlist collection request failed")
+        return jsonify({"error": "Your wishlists are temporarily unavailable."}), 503
+
+
 @app.route('/api/wishlist', methods=['GET', 'POST'])
 def wishlist():
     user = session.get("user")
@@ -384,16 +412,22 @@ def wishlist():
         }), 401
     try:
         if request.method == 'GET':
-            items = plan_service.list_wishlist(user["sub"])
+            items = plan_service.list_wishlist(user["sub"], wishlist_id=request.args.get("wishlist_id"))
             return jsonify({"items": items, "count": len(items)}), 200
 
         payload = request.get_json(silent=True) or {}
+        if not isinstance(payload, dict):
+            return jsonify({"error": "Invalid wishlist request."}), 400
         symbol = str(payload.get("symbol") or "").strip().upper()
         company = str(payload.get("company") or symbol).strip()[:120]
         if not re.fullmatch(r"[A-Z0-9&.-]{1,30}", symbol):
             return jsonify({"error": "Invalid stock symbol."}), 400
-        item = plan_service.save_to_wishlist(user["sub"], symbol, company)
+        item = plan_service.save_to_wishlist(
+            user["sub"], symbol, company, wishlist_id=payload.get("wishlist_id"),
+        )
         return jsonify({"saved": True, "item": item}), 201
+    except WishlistError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
     except Exception:
         app.logger.exception("Wishlist request failed")
         return jsonify({"error": "Your wishlist is temporarily unavailable."}), 503
@@ -405,11 +439,15 @@ def bulk_save_wishlist():
     if not user:
         return jsonify({"auth_required": True, "error": "Sign in to use your wishlist."}), 401
     payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Invalid wishlist request."}), 400
     raw_items = payload.get("items")
     if not isinstance(raw_items, list) or not raw_items:
         return jsonify({"error": "No stocks were provided."}), 400
+    if len(raw_items) > 500:
+        return jsonify({"error": "Save up to 500 stocks per request."}), 400
     unique = {}
-    for raw in raw_items[:500]:
+    for raw in raw_items:
         if not isinstance(raw, dict):
             continue
         symbol = str(raw.get("symbol") or "").strip().upper()
@@ -419,8 +457,12 @@ def bulk_save_wishlist():
     if not unique:
         return jsonify({"error": "No valid stock symbols were provided."}), 400
     try:
-        items = plan_service.save_many_to_wishlist(user["sub"], list(unique.values()))
+        items = plan_service.save_many_to_wishlist(
+            user["sub"], list(unique.values()), wishlist_id=payload.get("wishlist_id"),
+        )
         return jsonify({"saved": True, "items": items, "count": len(items)}), 201
+    except WishlistError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
     except Exception:
         app.logger.exception("Unable to bulk-save wishlist items")
         return jsonify({"error": "Your wishlist is temporarily unavailable."}), 503
@@ -433,8 +475,10 @@ def wishlist_news():
     if not user:
         return jsonify({"auth_required": True, "error": "Sign in to view wishlist news."}), 401
     try:
-        stocks = plan_service.list_wishlist(user["sub"])
+        stocks = plan_service.list_wishlist(user["sub"], wishlist_id=request.args.get("wishlist_id"))
         return jsonify(stock_service.wishlist_news(stocks)), 200
+    except WishlistError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
     except Exception:
         app.logger.exception("Wishlist news lookup failed")
         return jsonify({"error": "Wishlist news is temporarily unavailable."}), 503
@@ -469,8 +513,12 @@ def remove_wishlist_item(symbol):
     if not re.fullmatch(r"[A-Z0-9&.-]{1,30}", symbol):
         return jsonify({"error": "Invalid stock symbol."}), 400
     try:
-        plan_service.remove_from_wishlist(user["sub"], symbol)
+        plan_service.remove_from_wishlist(
+            user["sub"], symbol, wishlist_id=request.args.get("wishlist_id"),
+        )
         return jsonify({"removed": True, "symbol": symbol}), 200
+    except WishlistError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
     except Exception:
         app.logger.exception("Unable to remove wishlist item")
         return jsonify({"error": "Your wishlist is temporarily unavailable."}), 503
@@ -703,7 +751,9 @@ def get_screener_data(index_name, symbol):
             user = session.get("user")
             if not user:
                 return jsonify({"auth_required": True, "error": "Sign in to screen your wishlist."}), 401
-            constituents = plan_service.list_wishlist(user["sub"])
+            constituents = plan_service.list_wishlist(
+                user["sub"], wishlist_id=request.args.get("wishlist_id"),
+            )
         else:
             loader = constituent_loaders.get(index_name)
             if not loader:
@@ -734,6 +784,8 @@ def get_screener_data(index_name, symbol):
             "company": constituent.get("company") or symbol,
             "metrics": metrics,
         }), 200
+    except WishlistError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
     except Exception as exc:
         app.logger.exception("Advanced screener data lookup failed")
         return jsonify({"error": f"Screener data unavailable: {exc}"}), 502
