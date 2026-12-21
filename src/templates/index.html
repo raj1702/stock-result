@@ -3575,6 +3575,7 @@
         const pe = Number(data.pe_ratio);
         const lastClose = Number(data.last_close_price);
         const marketCapCrore = Number(data.market_cap_crore);
+        const hasRoce = data.roce !== null && data.roce !== undefined && data.roce !== '';
         const roce = Number(data.roce);
         const symbolItem = addSummaryItem('NSE Symbol', data.symbol, 'symbol');
         symbolItem.append(makeWishlistHeart(data.symbol, data.company || data.symbol));
@@ -3588,7 +3589,7 @@
           })}`;
           addSummaryItem('LCP', lcpValue, 'lcp');
         }
-        if (Number.isFinite(roce)) {
+        if (hasRoce && Number.isFinite(roce)) {
           addSummaryItem('ROCE', `${roce.toLocaleString('en-IN', {
             minimumFractionDigits: 2, maximumFractionDigits: 2,
           })}%`, 'roce');
