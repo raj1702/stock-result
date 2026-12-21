@@ -54,7 +54,10 @@ class StockService:
     # request made by this service bounded instead.
     # The public NSE host currently blocks the EC2 egress IP, while the beta
     # host exposes the same public quote and corporate-filings APIs.
-    NSE_BASE_URL = "https://betanseapi.nseindia.com"
+    # The NSE beta hostname is currently not resolving from EC2. Use the
+    # production host first and keep beta only as a fallback.
+    NSE_BASE_URL = "https://www.nseindia.in"
+    NSE_FALLBACK_BASE_URLS = ("https://www.nseindia.com", "https://betanseapi.nseindia.com")
     NSE_XBRL_ARCHIVE_HOST = "nsearchives.nseindia.com"
     NSE_REQUEST_TIMEOUT = 5
     # BSE-only securities that a user may reasonably search by their commonly
@@ -78,7 +81,7 @@ class StockService:
             {
                 **self.XBRL_HEADERS,
                 "Accept": "application/json, text/plain, */*",
-                "Referer": "https://betanseapi.nseindia.com/",
+                "Referer": "https://www.nseindia.in/",
                 "X-Requested-With": "XMLHttpRequest",
             }
         )
@@ -2129,20 +2132,34 @@ class StockService:
         cookie.  The retry is deliberately bounded, so an NSE outage produces
         an application response rather than a dead Gunicorn worker.
         """
-        url = f"{self.NSE_BASE_URL}{path}"
-        response = self._nse_session.get(url, params=params, timeout=self.NSE_REQUEST_TIMEOUT)
-        if response.status_code in {401, 403}:
-            warmup = self._nse_session.get(
-                f"{self.NSE_BASE_URL}/",
-                timeout=self.NSE_REQUEST_TIMEOUT,
-            )
-            warmup.raise_for_status()
-            response = self._nse_session.get(url, params=params, timeout=self.NSE_REQUEST_TIMEOUT)
-        response.raise_for_status()
-        payload = response.json()
-        if not isinstance(payload, Mapping):
-            raise ValueError("NSE returned an unexpected JSON response")
-        return payload
+        bases = (self.NSE_BASE_URL,) + tuple(
+            base for base in self.NSE_FALLBACK_BASE_URLS if base != self.NSE_BASE_URL
+        )
+        last_error = None
+        for base_url in bases:
+            url = f"{base_url}{path}"
+            try:
+                response = self._nse_session.get(
+                    url, params=params, timeout=self.NSE_REQUEST_TIMEOUT
+                )
+                if response.status_code in {401, 403}:
+                    warmup = self._nse_session.get(
+                        f"{base_url}/",
+                        timeout=self.NSE_REQUEST_TIMEOUT,
+                    )
+                    warmup.raise_for_status()
+                    response = self._nse_session.get(
+                        url, params=params, timeout=self.NSE_REQUEST_TIMEOUT
+                    )
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, Mapping):
+                    raise ValueError("NSE returned an unexpected JSON response")
+                return payload
+            except (requests.RequestException, ValueError) as exc:
+                last_error = exc
+                logger.warning("NSE endpoint failed on %s: %s", base_url, exc)
+        raise last_error or RuntimeError("NSE endpoint unavailable")
 
     def _financial_filing_metrics(
         self, symbol: str, include_extended_metrics: bool = False
