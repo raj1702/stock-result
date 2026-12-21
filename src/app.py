@@ -769,7 +769,7 @@ def get_screener_data(index_name, symbol):
         data = stock_service.fetch_stock_data(symbol)
         analysis = data.get("analysis") or {}
         metric_keys = (
-            "pe_ratio", "market_cap_crore", "last_close_price", "profit_margin",
+            "pe_ratio", "market_cap_crore", "last_close_price", "roce", "profit_margin",
             "yoy_revenue", "yoy_profit", "profit_margin_yoy_change",
         )
         metrics = {key: data[key] for key in metric_keys if data.get(key) is not None}
